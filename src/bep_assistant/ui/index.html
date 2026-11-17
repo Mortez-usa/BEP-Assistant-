@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>BEP Assistant</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect x='1' y='1' width='22' height='22' rx='5' fill='%23c8102e'/%3E%3Cpath d='M7 4.5h6.5l4 4V19.5H7zM13.5 4.5v4h4M9.5 12h5.5M9.5 15h5.5' fill='none' stroke='white' stroke-width='1.4'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="/ui/app.css">
+</head>
+<body>
+<div class="app" id="app">
+  <aside class="sidebar">
+    <div class="brand">
+      <svg viewBox="0 0 24 24" class="logo" aria-hidden="true"><path d="M6 2.5h8l5 5V21.5H6z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><path d="M14 2.5v5h5M9 12h7M9 15.5h7M9 19h4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+      <span>BEP Assistant</span>
+    </div>
+    <div class="drop" id="sideDrop">
+      <strong>Drop a BEP here</strong>
+      <small>PDF, DOCX, TXT, MD, RTF, HTML</small>
+      <button class="btn primary small" id="addBtn">Add file…</button>
+    </div>
+    <div class="side-label">Documents</div>
+    <div class="docs" id="docs"></div>
+    <div class="side-foot">
+      <button class="gear-btn" id="openSettings" title="Settings" aria-label="Settings">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z" fill="none" stroke="currentColor" stroke-width="1.5"/></svg>
+        <span class="gear-label">Settings</span>
+        <span class="mini-status"><span class="dot busy" id="miniDot"></span><span id="miniText">Starting…</span></span>
+      </button>
+    </div>
+  </aside>
+
+  <main class="main" id="main"></main>
+
+  <aside class="chat" id="chat">
+    <div class="chat-head">
+      <div><b>Ask about this BEP</b><small id="chatSrc">Add a document to start</small></div>
+      <button class="icon-btn" id="clearChat" title="Clear this chat">Clear</button>
+      <button class="icon-btn chat-close" id="chatClose" aria-label="Close chat">✕</button>
+    </div>
+    <div class="chat-msgs" id="msgs"></div>
+    <div class="chat-note hidden" id="chatNote"></div>
+    <form class="composer" id="composer">
+      <textarea id="input" rows="1" placeholder="Ask a question about this file…"></textarea>
+      <button class="send" id="sendBtn" aria-label="Send"><svg viewBox="0 0 24 24"><path d="M5 12h13M13 6l6 6-6 6" stroke="currentColor" stroke-width="2.2" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+    </form>
+  </aside>
+</div>
+
+<input type="file" id="fileInput" multiple class="hidden" accept=".pdf,.docx,.txt,.md,.markdown,.rtf,.html,.htm,.csv,.log">
+<div class="dropzone-overlay hidden" id="overlay">Drop to add to BEP Assistant</div>
+
+<dialog id="settingsDlg">
+  <div class="dlg-head"><h3>Settings</h3><button class="icon-btn" id="settingsClose" aria-label="Close">✕</button></div>
+  <div class="dlg-body">
+    <section class="set-section" id="engineCard">
+      <h4>Offline AI</h4>
+      <div class="status-head"><span class="dot busy" id="engDot"></span><span class="status-main" id="engMain" style="margin:0">Starting…</span></div>
+      <div class="status-sub" id="engSub"></div>
+      <div class="engine-bar hidden" id="engBar"><div></div></div>
+      <div class="eng-actions hidden" id="engActions">
+        <button class="btn small primary" id="engBrowser">Download in browser</button>
+        <button class="btn small" id="engChoose">Choose file…</button>
+        <button class="btn small" id="engRetry">Retry</button>
+        <details class="eng-why"><summary>Why did this fail?</summary><div id="engWhy"></div></details>
+      </div>
+    </section>
+    <section class="set-section">
+      <h4>Your data</h4>
+      <p class="status-sub">Documents, analyses and chats are kept on this PC until you remove them.</p>
+      <div class="status-sub" id="dataInfo"></div>
+    </section>
+    <section class="set-section">
+      <h4>About</h4>
+      <div class="status-sub" id="aboutInfo"></div>
+      <button class="btn small hidden" id="quitBtn" style="margin-top:8px">Quit BEP Assistant</button>
+    </section>
+  </div>
+</dialog>
+
+<dialog id="srcDlg">
+  <div class="dlg-head"><h3 id="srcTitle">Source</h3><button class="btn small" id="openOrig">Open original file</button><button class="icon-btn" id="srcClose" aria-label="Close">✕</button></div>
+  <div class="dlg-body" id="srcBody"></div>
+</dialog>
+
+<script src="/ui/app.js"></script>
+</body>
+</html>

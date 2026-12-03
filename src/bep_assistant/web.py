@@ -24,6 +24,7 @@ from . import __version__, chat
 from .engine import Engine
 from .extract import SUPPORTED, ExtractError
 from .library import Library
+from .updater import Updater
 from .paths import exports_dir, package_dir
 
 log = logging.getLogger(__name__)
@@ -38,6 +39,7 @@ class AppState:
         self.library = Library()
         self.on_quit = None
         self.chat_locks: dict[str, asyncio.Lock] = {}
+        self.updater = Updater()
 
 
 def _j(data, status=200):
@@ -60,7 +62,8 @@ def build_app(state: AppState):
 
     async def get_state(request: Request):
         return _j({"version": __version__, "engine": engine.state(), "docs": lib.listing(),
-                   "supported": sorted(SUPPORTED), "can_quit": state.on_quit is not None})
+                   "supported": sorted(SUPPORTED), "can_quit": state.on_quit is not None,
+                   "update": state.updater.state()})
 
     async def upload(request: Request):
         name = unquote(request.headers.get("x-file-name", "")).strip()
@@ -216,6 +219,18 @@ def build_app(state: AppState):
         asyncio.create_task(engine.use_file(Path(path)))
         return _j({"ok": True})
 
+    async def update_check(request: Request):
+        return _j(await state.updater.check())
+
+    async def update_seen(request: Request):
+        state.updater.mark_seen()
+        return _j(state.updater.state())
+
+    async def update_page(request: Request):
+        if not os.environ.get("BEP_ASSISTANT_NO_OPEN"):
+            webbrowser.open(state.updater.state()["page"])
+        return _j({"ok": True})
+
     async def quit_app(request: Request):
         if state.on_quit:
             asyncio.get_running_loop().call_later(0.3, state.on_quit)
@@ -225,6 +240,8 @@ def build_app(state: AppState):
     async def lifespan(app):
         engine.start()
         lib.start(engine)
+        if not os.environ.get("BEP_ASSISTANT_NO_UPDATE_CHECK"):
+            state.updater.start_auto()
         yield
         if lib.worker:
             lib.worker.cancel()
@@ -246,6 +263,9 @@ def build_app(state: AppState):
         Route("/api/engine/retry", engine_retry, methods=["POST"]),
         Route("/api/engine/browser", engine_browser, methods=["POST"]),
         Route("/api/engine/choose", engine_choose, methods=["POST"]),
+        Route("/api/update/check", update_check, methods=["POST"]),
+        Route("/api/update/seen", update_seen, methods=["POST"]),
+        Route("/api/update/page", update_page, methods=["POST"]),
         Route("/api/quit", quit_app, methods=["POST"]),
     ]
     return Guard(Starlette(routes=routes, lifespan=lifespan), state)

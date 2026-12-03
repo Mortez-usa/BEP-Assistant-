@@ -349,6 +349,7 @@ class Library:
         for n, task in enumerate(todo):
             if doc_id not in self.docs:
                 return
+            await self.engine.ready.wait()   # the engine may restart between steps (model update)
             self._set_step(a, task["key"], "run", "reading…")
             meta["progress"] = int(100 * (len(AI_TASKS) - len(todo) + n) / len(AI_TASKS))
             self._write_analysis(doc_id, a)
@@ -365,7 +366,10 @@ class Library:
             try:
                 level = (a.get("levels") or {}).get(task["key"], "standard")
                 result, note = await self._run_task(prompt, task, level)
-                a.setdefault("ai", {})[task["key"]] = _clean_refs(result, valid_refs)
+                result = _clean_refs(result, valid_refs)
+                if task["key"] == "naming":
+                    result = align_naming(result)
+                a.setdefault("ai", {})[task["key"]] = result
                 took = f"{time.perf_counter() - started:.0f} s"
                 self._set_step(a, task["key"], "done", f"{took} · {note}" if note else took, level=level,
                                reason=note and ("The AI's list was longer than it could write in one answer, so the "
@@ -411,6 +415,50 @@ class Library:
                 s["state"], s["detail"], s["reason"] = state, detail, reason
                 if level:
                     s["level"] = level
+
+
+# Standard meanings of ISO 19650 / common BEP naming fields (used when the AI's field list does not
+# line up with the document's own pattern).
+FIELD_MEANINGS = {
+    "project": "Project code", "originator": "Organisation that produced the file",
+    "volume": "Volume or system (part of the project)", "system": "Volume or system (part of the project)",
+    "zone": "Zone or area", "building": "Building", "level": "Level or location", "location": "Level or location",
+    "type": "Information type (model, drawing, report…)", "role": "Discipline or role", "discipline": "Discipline",
+    "number": "Sequential number", "status": "Status / suitability code", "suitability": "Status / suitability code",
+    "revision": "Revision", "classification": "Classification code", "sheet": "Sheet number",
+}
+
+
+def align_naming(nm: dict) -> dict:
+    """Make the naming fields match the document's own pattern and example.
+
+    Small models sometimes skip a field and shift the example values (e.g. put '03' under Volume).
+    The pattern and the example are quoted from the document, so the fields can be rebuilt from
+    them: one field per pattern part, with the matching part of the example.
+    """
+    pattern, example = (nm.get("pattern") or "").strip(), (nm.get("example") or "").strip()
+    sep = next((c for c in ("-", "_") if c in pattern), None)
+    if not nm.get("found") or not sep:
+        return nm
+    names = [t.strip() for t in pattern.split(sep) if t.strip()]
+    stem = re.sub(r"\.[A-Za-z0-9]{1,5}$", "", example)
+    values = stem.split(sep) if stem else []
+    if len(names) < 3 or (values and len(values) != len(names)):
+        return nm                         # cannot line them up safely: keep the AI's version
+    norm = lambda t: re.sub(r"[^a-z]", "", t.lower())   # noqa: E731
+    fields = nm.get("fields") or []
+    if [norm(f.get("field", "")) for f in fields] == [norm(n) for n in names]:
+        meanings = [f.get("meaning", "") for f in fields]      # already aligned: keep the AI's wording
+    else:
+        by_name = {norm(f.get("field", "")): f.get("meaning", "") for f in fields}
+        meanings = [FIELD_MEANINGS.get(norm(n)) or by_name.get(norm(n), "") for n in names]
+    out = []
+    for i, n in enumerate(names):
+        m = re.sub(r"\s*\((?:e\.g\.|eg|for example)[^)]*\)", "", meanings[i] or "", flags=re.I).strip()
+        if values:
+            m = f"{m} (e.g., {values[i]})" if m else f"e.g., {values[i]}"
+        out.append({"field": n, "meaning": m})
+    return {**nm, "fields": out}
 
 
 def _atomic_write(path: Path, text: str) -> None:

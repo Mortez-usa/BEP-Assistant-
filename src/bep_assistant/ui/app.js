@@ -92,23 +92,118 @@ function renderDocs() {
   }));
 }
 
-function openSettings() { if (!$("#settingsDlg").open) $("#settingsDlg").showModal(); }
+function openSettings() {
+  if (!$("#settingsDlg").open) $("#settingsDlg").showModal();
+  // when a new version is waiting, show the updates section straight away
+  if (["available", "ready", "downloading"].includes(state.update?.status)) $("#updCard").scrollIntoView({ block: "nearest" });
+}
 $("#openSettings").addEventListener("click", openSettings);
 $("#settingsClose").addEventListener("click", () => $("#settingsDlg").close());
+
+// ---------------------------------------------------------------- app updates (GitHub releases)
+function notesHtml(md) {
+  // release notes are short Markdown: keep bullets and bold, show everything else as text
+  const lines = esc(md || "").replace(/\*\*(.+?)\*\*/g, "<b>$1</b>").split(/\r?\n/);
+  let out = "", inList = false;
+  for (const raw of lines) {
+    const line = raw.replace(/^#+\s*/, "");
+    const item = /^\s*[-*]\s+/.test(line);
+    if (item && !inList) { out += "<ul>"; inList = true; }
+    if (!item && inList) { out += "</ul>"; inList = false; }
+    if (item) out += `<li>${line.replace(/^\s*[-*]\s+/, "")}</li>`;
+    else if (line.trim()) out += `<div>${/^#/.test(raw) ? `<b>${line}</b>` : line}</div>`;
+  }
+  return out + (inList ? "</ul>" : "");
+}
+
+let updateToastShown = false;
+function renderUpdate() {
+  const u = state.update;
+  if (!u) return;
+  const dot = $("#updDot"), main = $("#updMain"), sub = $("#updSub"), bar = $("#updBar");
+  const latest = u.latest, ju = u.just_updated;
+  bar.classList.add("hidden");
+  $("#updPage").classList.add("hidden");
+  $("#updCheck").disabled = ["checking", "downloading"].includes(u.status);
+  // release notes: of the update just installed, or of the one waiting to be installed
+  const notes = ju && ju.notes ? { v: ju.to, md: ju.notes } : (latest && latest.notes && ["ready", "downloading", "available"].includes(u.status) ? { v: latest.version, md: latest.notes } : null);
+  $("#updNotesWrap").classList.toggle("hidden", !notes);
+  if (notes && $("#updNotes").dataset.v !== notes.v) { $("#updNotes").innerHTML = notesHtml(notes.md); $("#updNotes").dataset.v = notes.v; }
+  const auto = "Updates download in the background and install by themselves when you close the app.";
+  if (u.status === "checking") {
+    dot.className = "dot busy"; main.textContent = "Checking for updates…"; sub.textContent = auto;
+  } else if (u.status === "downloading") {
+    dot.className = "dot busy"; main.textContent = `Downloading version ${latest.version} in the background · ${u.progress}%`;
+    sub.textContent = "Keep working. It installs by itself the next time you close BEP Assistant.";
+    bar.classList.remove("hidden"); $("div", bar).style.width = u.progress + "%";
+  } else if (u.status === "ready") {
+    dot.className = "dot"; main.textContent = `Version ${latest.version} is ready`;
+    sub.textContent = "It installs by itself the next time you close BEP Assistant (about a minute, no questions asked). Your documents are kept.";
+  } else if (u.status === "available") {          // not on Windows: point to the download page
+    dot.className = "dot busy"; main.textContent = `Version ${latest.version} is available`;
+    sub.textContent = `You have ${u.current}.`; $("#updPage").classList.remove("hidden");
+  } else if (u.status === "error") {
+    dot.className = "dot err"; main.textContent = `BEP Assistant ${u.current}`;
+    sub.textContent = (u.error || "") + " You can also get the new version from the download page.";
+    $("#updPage").classList.remove("hidden");
+  } else if (ju) {
+    dot.className = "dot"; main.textContent = `Updated to version ${ju.to}`; sub.textContent = auto;
+  } else {
+    dot.className = "dot";
+    main.textContent = u.status === "current" ? `You have the latest version (${u.current})` : `BEP Assistant ${u.current}`;
+    const when = u.checked_at ? ` Last checked ${new Date(u.checked_at * 1000).toLocaleDateString([], { day: "numeric", month: "short" })}.` : "";
+    sub.textContent = auto + when;
+  }
+  // tell the user once that the app was updated
+  if (ju && !ju.seen && !updateToastShown) {
+    updateToastShown = true;
+    const t = toast("", false, 0);
+    t.classList.add("updated");
+    $("span", t).innerHTML = `BEP Assistant was updated to version <b>${esc(ju.to)}</b>.${ju.notes ? " Click to see what's new." : ""}`;
+    $("span", t).addEventListener("click", () => { t.remove(); openSettings(); $("#updNotesWrap").open = true; $("#updCard").scrollIntoView({ block: "nearest" }); });
+    api("/api/update/seen", { json: {} }).catch(() => {});
+  }
+}
 
 function renderEngine() {
   const e = state.engine;
   const dot = $("#engDot"), main = $("#engMain"), sub = $("#engSub"), bar = $("#engBar");
   // compact status next to the gear icon
-  const mini = { ready: ["", "Offline AI · Ready"], download: ["busy", e.phase === "verifying" ? "Offline AI · checking…" : `Offline AI · setting up ${e.progress}%`],
+  const up = e.update;      // background upgrade of the offline AI (previous version stays in use meanwhile)
+  let mini = { ready: ["", "Offline AI · Ready"], download: ["busy", e.phase === "verifying" ? "Offline AI · checking…" : `Offline AI · setting up ${e.progress}%`],
     error: ["err", "Offline AI needs setup"] }[e.status] || ["busy", "Offline AI · starting…"];
+  if (up && up.status === "installing") mini = ["busy", "Offline AI · switching…"];
+  else if (up && e.status === "ready" && up.status === "download") mini = ["", up.phase === "verifying" ? "Offline AI · checking…" : `Offline AI · updating ${up.progress}%`];
   $("#miniDot").className = "dot " + mini[0];
   $("#miniText").textContent = mini[1];
   $("#openSettings").classList.toggle("attention", e.status === "error");
   $("#aboutInfo").textContent = `BEP Assistant ${state.version} · AI runs on this PC, nothing is uploaded.`;
   $("#dataInfo").textContent = `${state.docs.length} document${state.docs.length === 1 ? "" : "s"} in your library.`;
   bar.classList.add("hidden");
-  $("#engActions").classList.toggle("hidden", e.status !== "error");
+  $("#engActions").classList.toggle("hidden", !(e.status === "error" || (up && up.status === "error")));
+  $("#engBrowser").classList.remove("hidden");
+  if (up && (e.status === "ready" || up.status === "installing")) {
+    // the app keeps working with the current AI while the improved one is prepared
+    if (up.status === "installing") {
+      dot.className = "dot busy"; main.textContent = "Switching to the improved offline AI…";
+      sub.textContent = "This takes a few seconds. Answers in progress finish first.";
+    } else if (up.status === "download") {
+      dot.className = "dot"; main.textContent = "Ready · improving the offline AI";
+      sub.textContent = up.phase === "verifying" ? "Checking the update…"
+        : `One-time update download · ${up.progress}%. Keep working: the app switches over by itself when it is done.`;
+      bar.classList.remove("hidden"); $("div", bar).style.width = up.progress + "%";
+    } else if (up.status === "error") {
+      dot.className = "dot"; main.textContent = "Ready · update paused";
+      sub.innerHTML = "Your network blocked the download of the improved offline AI. The current one keeps working. " +
+        "Press <b>Download in browser</b>; when the browser finishes, the app picks the file up from your Downloads folder by itself. " +
+        "It also retries every 2 minutes.";
+      $("#engWhy").textContent = up.error || "";
+    } else {
+      dot.className = "dot"; main.textContent = "Ready";
+      sub.textContent = up.error || "";
+    }
+    return;
+  }
   $("#quitBtn").classList.toggle("hidden", !state.can_quit);
   if (e.status === "ready") {
     dot.className = "dot"; main.textContent = "Ready";
@@ -512,6 +607,12 @@ window.addEventListener("dragleave", () => { if (--dragDepth <= 0) { dragDepth =
 window.addEventListener("dragover", (e) => e.preventDefault());
 window.addEventListener("drop", (e) => { e.preventDefault(); dragDepth = 0; $("#overlay").classList.add("hidden"); if (e.dataTransfer.files.length) upload([...e.dataTransfer.files]); });
 $("#engRetry").addEventListener("click", async () => { await api("/api/engine/retry", { json: {} }); refresh(); });
+$("#updCheck").addEventListener("click", async () => {
+  $("#updCheck").disabled = true; $("#updMain").textContent = "Checking for updates…";
+  try { await api("/api/update/check", { json: {} }); } catch (e) { toast(e.message, true); }
+  refresh();
+});
+$("#updPage").addEventListener("click", () => api("/api/update/page", { json: {} }).catch(() => {}));
 $("#engBrowser").addEventListener("click", () => { api("/api/engine/browser", { json: {} }); toast("The download started in your browser. When it finishes, the app sets itself up automatically."); });
 $("#engChoose").addEventListener("click", async () => {
   try { const r = await api("/api/engine/choose", { json: {} }); if (r.ok) toast("Checking the file…"); refresh(); }
@@ -538,6 +639,7 @@ let lastSig = "";
 async function refresh() {
   try { state = await api("/api/state"); } catch { return; }
   renderEngine();
+  renderUpdate();
   renderDocs();
   updateChatNote();
   if (!state.docs.length) { current = null; docData = null; welcome(); renderChatShell([]); return; }

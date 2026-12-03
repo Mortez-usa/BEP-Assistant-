@@ -21,8 +21,9 @@ from .paths import find_llama_server, install_root, sub
 
 log = logging.getLogger(__name__)
 
-from .downloader import (BROWSER_URL, MODEL_FILE, MODEL_SIZE, DownloadError,  # noqa: F401
-                         browser_download_locations, obtain_model, verified)
+from . import llm
+from .downloader import (BROWSER_URL, LEGACY_MODEL_FILE, LEGACY_MODEL_SIZE, MODEL_FILE,  # noqa: F401
+                         MODEL_SIZE, DownloadError, browser_download_locations, obtain_model, verified)
 
 AUTO_CHECK_S = 5      # look for a finished browser download this often
 AUTO_RETRY_S = 120    # retry the automatic download this often
@@ -52,6 +53,36 @@ def installed_model() -> Path | None:
     return None
 
 
+def legacy_model() -> Path | None:
+    """The previous version's model, if it is still on this PC (used until the new one is ready)."""
+    paths = []
+    try:
+        paths.append(Path(_chosen_path_file().read_text(encoding="utf-8").strip()))
+    except OSError:
+        pass
+    paths += [install_root() / "model" / LEGACY_MODEL_FILE, sub("model") / LEGACY_MODEL_FILE]
+    for p in paths:
+        if p.is_file() and p.stat().st_size == LEGACY_MODEL_SIZE:
+            return p
+    return None
+
+
+def remove_legacy_model() -> None:
+    """Free the disk space of the previous model (only copies the app itself stored)."""
+    for p in (install_root() / "model" / LEGACY_MODEL_FILE, sub("model") / LEGACY_MODEL_FILE,
+              sub("model") / (Path(LEGACY_MODEL_FILE).stem + ".part")):
+        try:
+            p.unlink(missing_ok=True)
+        except OSError:
+            log.warning("could not remove %s", p)
+    try:
+        chosen = Path(_chosen_path_file().read_text(encoding="utf-8").strip())
+        if chosen.name == LEGACY_MODEL_FILE:
+            _chosen_path_file().unlink(missing_ok=True)   # the user's own copy is left alone
+    except OSError:
+        pass
+
+
 def _free_port() -> int:
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
@@ -74,6 +105,11 @@ class Engine:
         self.ready = asyncio.Event()
         self._task: asyncio.Task | None = None
         self._log = None
+        # Background upgrade from the previous model: None, or {status, progress, phase, error}
+        # with status "download" | "error" | "installing" | "failed".
+        self.update: dict | None = None
+        self._update_task: asyncio.Task | None = None
+        self._update_legacy: Path | None = None
 
     @property
     def base_url(self) -> str:
@@ -83,10 +119,18 @@ class Engine:
         pct = int(100 * self.downloaded / self.total) if self.total else 0
         return {"status": self.status, "error": self.error, "progress": pct, "phase": self.phase,
                 "downloaded": self.downloaded, "total": self.total, "gpu": self.gpu,
-                "browser_url": BROWSER_URL, "file_name": MODEL_FILE}
+                "browser_url": BROWSER_URL, "file_name": MODEL_FILE, "update": self.update}
 
     def start(self) -> None:
         if self._task and not self._task.done():
+            return
+        if self.status == "ready":
+            # already running; "Retry" here means: retry a paused background update right now
+            if self.update and self.update["status"] == "error" and self._update_task:
+                legacy = self._update_legacy
+                self._update_task.cancel()
+                self._update_task = None
+                self._begin_update(legacy)
             return
         self.error = None
         self._task = asyncio.create_task(self._run())
@@ -101,6 +145,12 @@ class Engine:
         try:
             model = installed_model()
             if model is None:
+                legacy = legacy_model()
+                if legacy is not None:
+                    # Upgrade: keep working with the previous model, fetch the new one in the background.
+                    await self._start_server(legacy)
+                    self._begin_update(legacy)
+                    return
                 model = await self._download()
             await self._start_server(model)
         except Exception as exc:
@@ -141,8 +191,93 @@ class Engine:
         except DownloadError as exc:
             raise RuntimeError(f"Could not download the offline AI. Details: {exc}") from exc
 
+    # ------------------------------------------------------------------ background upgrade
+    def _begin_update(self, legacy: Path) -> None:
+        self._update_legacy = legacy
+        if self._update_task is None or self._update_task.done():
+            self._update_task = asyncio.create_task(self._update_loop(legacy))
+
+    async def _update_loop(self, legacy: Path) -> None:
+        target = sub("model") / MODEL_FILE
+        while True:
+            self.update = {"status": "download", "progress": 0, "phase": "downloading", "error": None}
+
+            def progress(done: int, phase: str) -> None:
+                self.update.update(progress=int(100 * done / MODEL_SIZE), phase=phase)
+
+            try:
+                path = await obtain_model(target, progress)
+                break
+            except DownloadError as exc:
+                log.warning("model update download failed: %s", exc)
+                self.update = {"status": "error", "progress": self.update.get("progress", 0), "phase": "",
+                               "error": f"Could not download the update. Details: {exc}"}
+            # same rhythm as the first download: watch Downloads often, retry the network every 2 min
+            waited = 0
+            while waited < AUTO_RETRY_S:
+                await asyncio.sleep(AUTO_CHECK_S)
+                waited += AUTO_CHECK_S
+                if any(p.is_file() and p.stat().st_size == MODEL_SIZE for p in browser_download_locations()):
+                    break
+        await self._finish_update(path, legacy)
+
+    async def _resume_update_later(self, legacy: Path) -> None:
+        await asyncio.sleep(AUTO_RETRY_S)
+        self._update_task = None
+        self._begin_update(legacy)
+
+    async def _finish_update(self, path: Path, legacy: Path) -> None:
+        self.update = {"status": "installing", "progress": 100, "phase": "", "error": None}
+        if await self._switch_to(path, legacy):
+            remove_legacy_model()
+            self.update = None
+        else:
+            self.update = {"status": "failed", "progress": 100, "phase": "", "error":
+                           "The improved offline AI could not start on this PC, so the current one stays in use."}
+
+    async def _switch_to(self, model: Path, fallback: Path) -> bool:
+        """Restart the engine on `model` once no answer is being written. Falls back on failure."""
+        self.ready.clear()                       # new requests wait until the engine is back
+        quiet_since = None
+        while True:                              # let running answers finish (stable for 1.5 s)
+            if llm.active() == 0:
+                quiet_since = quiet_since or time.monotonic()
+                if time.monotonic() - quiet_since >= 1.5:
+                    break
+            else:
+                quiet_since = None
+            await asyncio.sleep(0.25)
+        await asyncio.to_thread(self.stop)
+        self.status = "starting"
+        try:
+            await self._start_server(model)
+            return True
+        except Exception:
+            log.exception("updated model failed to start; going back to the previous one")
+            self.stop()
+            await self._start_server(fallback)
+            return False
+
     async def use_file(self, path: Path) -> None:
         """Use a model file the user picked (verified first)."""
+        if self.status == "ready" and self.update is not None:
+            # during a background update: verify the picked file, then switch to it
+            legacy = self._update_legacy
+            if self._update_task:
+                self._update_task.cancel()
+            self.update = {"status": "download", "progress": 0, "phase": "verifying", "error": None}
+
+            def prog(done: int, phase: str) -> None:
+                self.update["progress"] = int(100 * done / MODEL_SIZE)
+
+            if not await asyncio.to_thread(verified, path, prog):
+                self.update = {"status": "error", "progress": 0, "phase": "", "error":
+                               "That file is not the correct AI model file (size or checksum does not match)."}
+                self._update_task = asyncio.create_task(self._resume_update_later(legacy))
+                return
+            _chosen_path_file().write_text(str(path), encoding="utf-8")
+            self._update_task = asyncio.create_task(self._finish_update(path, legacy))
+            return
         if self._task and not self._task.done():
             self._task.cancel()
         self.status, self.error, self.phase = "download", None, "verifying"
@@ -165,7 +300,9 @@ class Engine:
             self.port = _free_port()
             threads = max(1, (os.cpu_count() or 4) - 1)
             cmd = [str(exe), "-m", str(model), "--host", "127.0.0.1", "--port", str(self.port),
-                   "-c", str(CONTEXT), "--parallel", str(PARALLEL), "-ngl", str(ngl), "-t", str(threads), "--jinja"]
+                   "-c", str(CONTEXT), "--parallel", str(PARALLEL), "-ngl", str(ngl), "-t", str(threads), "--jinja",
+                   # answer directly, no hidden "thinking" pass (requests also ask for this)
+                   "--reasoning", "off"]
             log_path = sub("logs") / "engine.log"
             self._log = open(log_path, "ab")
             self._log.write(f"\n==== {time.ctime()} {' '.join(cmd)}\n".encode())

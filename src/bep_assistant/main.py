@@ -122,6 +122,18 @@ def _open_window_only(url: str, mode: str) -> None:
         webbrowser.open(url)
 
 
+def _tell_user(message: str) -> None:
+    logging.info(message)
+    if sys.platform == "win32":
+        try:
+            import ctypes
+            ctypes.windll.user32.MessageBoxW(None, message, APP_NAME, 0x40)   # information icon
+            return
+        except Exception:
+            pass
+    print(message, flush=True)
+
+
 def run_app(mode: str, port: int | None) -> None:
     import json
 
@@ -129,6 +141,11 @@ def run_app(mode: str, port: int | None) -> None:
 
     from .paths import data_dir
     from .web import AppState, build_app
+
+    from .updater import update_in_progress
+    if update_in_progress():
+        _tell_user("BEP Assistant is finishing an update. Please open it again in a minute.")
+        return
 
     existing = None if port else _existing_instance()
     if existing:
@@ -157,6 +174,7 @@ def run_app(mode: str, port: int | None) -> None:
     def shutdown():
         server.should_exit = True
 
+
     opened_window = False
     if mode == "window":
         try:
@@ -179,6 +197,8 @@ def run_app(mode: str, port: int | None) -> None:
             pass
     shutdown()
     thread.join(timeout=20)
+    # a downloaded update is installed silently now that the app is closed
+    state.updater.apply_on_exit()
     try:
         if json.loads(lock.read_text(encoding="utf-8")).get("token") == state.token:
             lock.unlink()

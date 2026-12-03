@@ -9,6 +9,28 @@ import httpx
 
 TIMEOUT = httpx.Timeout(30.0, read=900.0)
 
+# The model answers directly: no hidden "thinking" pass (much faster on a CPU; models without a
+# thinking mode simply ignore this).
+NO_THINKING = {"enable_thinking": False}
+
+# Requests currently running against the engine. The engine waits for 0 before it restarts
+# (e.g. to switch to an updated model), so no answer is cut off half-way.
+ACTIVE = 0
+
+
+def active() -> int:
+    return ACTIVE
+
+
+class _Track:
+    def __enter__(self):
+        global ACTIVE
+        ACTIVE += 1
+
+    def __exit__(self, *exc):
+        global ACTIVE
+        ACTIVE -= 1
+
 
 class LLMError(Exception):
     pass
@@ -17,26 +39,27 @@ class LLMError(Exception):
 async def stream_chat(base_url: str, messages: list[dict], temperature: float = 0.3,
                       max_tokens: int = 1200) -> AsyncIterator[str]:
     body = {"model": "local", "messages": messages, "stream": True, "temperature": temperature,
-            "max_tokens": max_tokens}
+            "max_tokens": max_tokens, "chat_template_kwargs": NO_THINKING}
     try:
-        async with httpx.AsyncClient(timeout=TIMEOUT) as c:
-            async with c.stream("POST", f"{base_url}/chat/completions", json=body) as r:
-                if r.status_code != 200:
-                    raise LLMError(f"AI engine error {r.status_code}: {(await r.aread())[:300]!r}")
-                async for line in r.aiter_lines():
-                    if not line.startswith("data:"):
-                        continue
-                    data = line[5:].strip()
-                    if data == "[DONE]":
-                        break
-                    try:
-                        chunk = json.loads(data)
-                    except ValueError:
-                        continue
-                    for ch in chunk.get("choices", []):
-                        piece = (ch.get("delta") or {}).get("content")
-                        if piece:
-                            yield piece
+        with _Track():
+            async with httpx.AsyncClient(timeout=TIMEOUT) as c:
+                async with c.stream("POST", f"{base_url}/chat/completions", json=body) as r:
+                    if r.status_code != 200:
+                        raise LLMError(f"AI engine error {r.status_code}: {(await r.aread())[:300]!r}")
+                    async for line in r.aiter_lines():
+                        if not line.startswith("data:"):
+                            continue
+                        data = line[5:].strip()
+                        if data == "[DONE]":
+                            break
+                        try:
+                            chunk = json.loads(data)
+                        except ValueError:
+                            continue
+                        for ch in chunk.get("choices", []):
+                            piece = (ch.get("delta") or {}).get("content")
+                            if piece:
+                                yield piece
     except httpx.HTTPError as exc:
         raise LLMError(f"The offline AI is not responding ({type(exc).__name__}).") from exc
 
@@ -89,10 +112,12 @@ def repair_json(text: str) -> dict | None:
 async def json_completion(base_url: str, system: str, user: str, schema: dict, max_tokens: int = 2048) -> dict:
     body = {"model": "local", "temperature": 0.1, "max_tokens": max_tokens, "stream": False,
             "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}],
-            "response_format": {"type": "json_schema", "json_schema": {"name": "result", "schema": schema}}}
+            "response_format": {"type": "json_schema", "json_schema": {"name": "result", "schema": schema}},
+            "chat_template_kwargs": NO_THINKING}
     try:
-        async with httpx.AsyncClient(timeout=TIMEOUT) as c:
-            r = await c.post(f"{base_url}/chat/completions", json=body)
+        with _Track():
+            async with httpx.AsyncClient(timeout=TIMEOUT) as c:
+                r = await c.post(f"{base_url}/chat/completions", json=body)
     except httpx.HTTPError as exc:
         raise LLMError(f"The offline AI is not responding ({type(exc).__name__}).") from exc
     if r.status_code != 200:

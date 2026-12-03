@@ -6,7 +6,7 @@
   Output: ..\build\installer\BEP-Assistant-Setup-<version>.exe
 #>
 param(
-    [string]$Version = "1.0.8",
+    [string]$Version = "1.1.0",
     [string]$PythonVersion = "3.12.10",
     [string]$LlamaTag = "latest",
     [ValidateSet("vulkan", "cpu")] [string]$LlamaFlavor = "vulkan"

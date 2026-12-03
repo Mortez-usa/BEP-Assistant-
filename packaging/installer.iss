@@ -63,24 +63,48 @@ Name: "{autodesktop}\{#AppName}"; Filename: "{app}\python\pythonw.exe"; Paramete
 
 [Run]
 Filename: "{app}\python\pythonw.exe"; Parameters: "{#AppArgs}"; WorkingDir: "{app}"; Description: "Start {#AppName}"; Flags: nowait postinstall skipifsilent
+; In-app update (/RELAUNCH=1): start the updated app again when the silent install finishes.
+Filename: "{app}\python\pythonw.exe"; Parameters: "{#AppArgs}"; WorkingDir: "{app}"; Flags: nowait; Check: RelaunchWanted
 
 [UninstallDelete]
 Type: filesandordirs; Name: "{app}\python"
 
 [Code]
+function RelaunchWanted: Boolean;
+begin
+  Result := ExpandConstant('{param:RELAUNCH|0}') = '1';
+end;
+
 // Close a leftover engine of THIS app (only the one inside {app}\engine) so its files can be replaced.
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
   ResultCode: Integer;
   Exe: String;
+  Pid: Integer;
 begin
   Result := '';
+  // In-app update: wait until the running app (process id passed as /WAITPID=) has closed.
+  Pid := StrToIntDef(ExpandConstant('{param:WAITPID|0}'), 0);
+  if Pid > 0 then
+  begin
+    Exec(ExpandConstant('{sysnative}\WindowsPowerShell\v1.0\powershell.exe'),
+      '-NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "Wait-Process -Id ' + IntToStr(Pid) +
+      ' -Timeout 30 -ErrorAction SilentlyContinue"', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+    Sleep(1500);
+  end;
   Exe := ExpandConstant('{app}\engine\llama-server.exe');
   if FileExists(Exe) then
     Exec(ExpandConstant('{sysnative}\WindowsPowerShell\v1.0\powershell.exe'),
       '-NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "Get-Process llama-server -ErrorAction SilentlyContinue | ' +
       'Where-Object { $_.Path -eq ''' + Exe + ''' } | Stop-Process -Force"',
       '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+end;
+
+// In-app update: tell the app the installation has finished (it waits while this marker exists).
+procedure CurStepChanged(CurStep: TSetupStep);
+begin
+  if CurStep = ssDone then
+    DeleteFile(ExpandConstant('{localappdata}\{#AppName}\updates\installing'));
 end;
 
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);

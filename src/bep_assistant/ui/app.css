@@ -302,3 +302,11 @@ html, body { height: 100%; overflow: hidden; }
 .fix-opt:not([disabled]):hover, .fix-opt:not([disabled]):focus-visible { border-color: var(--accent); background: var(--accent-soft); outline: none; }
 .fix-opt[disabled] { opacity: .5; cursor: not-allowed; }
 .fix-note { color: var(--muted); font-size: 12px; margin: 4px 4px 2px; line-height: 1.4; }
+
+/* ---- app updates ---- */
+.toast.updated { cursor: pointer; }
+.toast.updated span b { font-weight: 650; }
+.upd-notes { margin-top: 6px; padding: 8px 10px; max-height: 180px; overflow-y: auto; border-radius: 8px; background: var(--code-bg); color: var(--text); font-size: 12.5px; line-height: 1.5; }
+.upd-notes ul { margin: 2px 0; padding-left: 18px; }
+#updActions { margin-top: 10px; }
+#updNotesWrap { margin-top: 8px; }

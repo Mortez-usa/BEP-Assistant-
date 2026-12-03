@@ -28,14 +28,18 @@ import httpx
 
 log = logging.getLogger(__name__)
 
-MODEL_FILE = "Qwen3-4B-Instruct-2507-Q4_K_M.gguf"
-MODEL_SIZE = 2497281120
-MODEL_SHA256 = "3605803b982cb64aead44f6c1b2ae36e3acdb41d8e46c8a94c6533bc4c67e597"
+MODEL_FILE = "Qwen3.5-4B-Q4_K_M.gguf"
+MODEL_SIZE = 2740937888
+MODEL_SHA256 = "00fe7986ff5f6b463e62455821146049db6f9313603938a70800d1fb69ef11a4"
 URLS = [
-    "https://huggingface.co/unsloth/Qwen3-4B-Instruct-2507-GGUF/resolve/main/" + MODEL_FILE,
-    "https://hf-mirror.com/unsloth/Qwen3-4B-Instruct-2507-GGUF/resolve/main/" + MODEL_FILE,
-    "https://www.modelscope.cn/models/unsloth/Qwen3-4B-Instruct-2507-GGUF/resolve/master/" + MODEL_FILE,
+    "https://huggingface.co/unsloth/Qwen3.5-4B-GGUF/resolve/main/" + MODEL_FILE,
+    "https://hf-mirror.com/unsloth/Qwen3.5-4B-GGUF/resolve/main/" + MODEL_FILE,
+    "https://www.modelscope.cn/models/unsloth/Qwen3.5-4B-GGUF/resolve/master/" + MODEL_FILE,
 ]
+# The model used up to version 1.0.8. If it is on the PC, the app keeps using it while the new
+# model downloads in the background, then switches over and deletes it.
+LEGACY_MODEL_FILE = "Qwen3-4B-Instruct-2507-Q4_K_M.gguf"
+LEGACY_MODEL_SIZE = 2497281120
 BROWSER_URL = URLS[0]
 
 Progress = Callable[[int, str], None]   # (bytes on disk, phase text)

@@ -12,12 +12,13 @@ Documents, their analysis and each document's chat stay in the app until you rem
 
 ## Install
 
-Download `BEP-Assistant-Setup-1.0.8.exe` (25 MB) from the [Releases page](https://github.com/Mortez-usa/BEP-Assistant-/releases/latest) and run it. It installs per user and needs no admin rights.
+Download `BEP-Assistant-Setup-1.1.0.exe` (25 MB) from the [Releases page](https://github.com/Mortez-usa/BEP-Assistant-/releases/latest) and run it. It installs per user and needs no admin rights.
 
-- **First start:** the app downloads its offline AI by itself as soon as it opens (2.3 GB, once, resumable, checked against the official SHA-256). The Must / Do / Don't list works during the download. Progress is shown next to the ⚙ **Settings** button (bottom left), and the details are inside Settings.
+- **First start:** the app downloads its offline AI by itself as soon as it opens (2.7 GB, once, resumable, checked against the official SHA-256). The Must / Do / Don't list works during the download. Progress is shown next to the ⚙ **Settings** button (bottom left), and the details are inside Settings.
 - **Company networks:** the download uses the Windows certificate store, so it works behind SSL inspection. It uses the Windows proxy, falls back to Windows' own networking (automatic proxy scripts and proxy sign-in), and tries two mirrors if Hugging Face is blocked.
   - **If everything is blocked:** Settings shows **Download in browser**. When the browser download finishes, the app finds the file in your Downloads folder and sets itself up with no further clicks. It also retries the automatic download every 2 minutes.
-- **PCs without internet:** put `Qwen3-4B-Instruct-2507-Q4_K_M.gguf` next to the setup file before installing. The installer then copies it in, and nothing is downloaded.
+- **Upgrading from 1.0.x:** install over your current version. The app keeps working with the current offline AI while the improved one downloads in the background (2.7 GB, once). It then switches over by itself, and deletes the old file to free the space. Progress is shown next to ⚙ **Settings**.
+- **PCs without internet:** put `Qwen3.5-4B-Q4_K_M.gguf` next to the setup file before installing. The installer then copies it in, and nothing is downloaded.
 - **Requirements:** Windows 10 or 11 64-bit and 8 GB RAM. The included engine needs a CPU with AVX2 (Intel 2013+, AMD 2015+).
 - **SmartScreen warning:** the installer is not code-signed, so Windows may show "Windows protected your PC". Click *More info* → *Run anyway*. The app itself runs on the official, signed Python (`python\pythonw.exe`), which avoids the antivirus false positive seen with PyInstaller.
 

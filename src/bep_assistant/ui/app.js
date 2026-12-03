@@ -100,15 +100,41 @@ function renderEngine() {
   const e = state.engine;
   const dot = $("#engDot"), main = $("#engMain"), sub = $("#engSub"), bar = $("#engBar");
   // compact status next to the gear icon
-  const mini = { ready: ["", "Offline AI · Ready"], download: ["busy", e.phase === "verifying" ? "Offline AI · checking…" : `Offline AI · setting up ${e.progress}%`],
+  const up = e.update;      // background upgrade of the offline AI (previous version stays in use meanwhile)
+  let mini = { ready: ["", "Offline AI · Ready"], download: ["busy", e.phase === "verifying" ? "Offline AI · checking…" : `Offline AI · setting up ${e.progress}%`],
     error: ["err", "Offline AI needs setup"] }[e.status] || ["busy", "Offline AI · starting…"];
+  if (up && up.status === "installing") mini = ["busy", "Offline AI · switching…"];
+  else if (up && e.status === "ready" && up.status === "download") mini = ["", up.phase === "verifying" ? "Offline AI · checking…" : `Offline AI · updating ${up.progress}%`];
   $("#miniDot").className = "dot " + mini[0];
   $("#miniText").textContent = mini[1];
   $("#openSettings").classList.toggle("attention", e.status === "error");
   $("#aboutInfo").textContent = `BEP Assistant ${state.version} · AI runs on this PC, nothing is uploaded.`;
   $("#dataInfo").textContent = `${state.docs.length} document${state.docs.length === 1 ? "" : "s"} in your library.`;
   bar.classList.add("hidden");
-  $("#engActions").classList.toggle("hidden", e.status !== "error");
+  $("#engActions").classList.toggle("hidden", !(e.status === "error" || (up && up.status === "error")));
+  $("#engBrowser").classList.remove("hidden");
+  if (up && (e.status === "ready" || up.status === "installing")) {
+    // the app keeps working with the current AI while the improved one is prepared
+    if (up.status === "installing") {
+      dot.className = "dot busy"; main.textContent = "Switching to the improved offline AI…";
+      sub.textContent = "This takes a few seconds. Answers in progress finish first.";
+    } else if (up.status === "download") {
+      dot.className = "dot"; main.textContent = "Ready · improving the offline AI";
+      sub.textContent = up.phase === "verifying" ? "Checking the update…"
+        : `One-time update download · ${up.progress}%. Keep working: the app switches over by itself when it is done.`;
+      bar.classList.remove("hidden"); $("div", bar).style.width = up.progress + "%";
+    } else if (up.status === "error") {
+      dot.className = "dot"; main.textContent = "Ready · update paused";
+      sub.innerHTML = "Your network blocked the download of the improved offline AI. The current one keeps working. " +
+        "Press <b>Download in browser</b>; when the browser finishes, the app picks the file up from your Downloads folder by itself. " +
+        "It also retries every 2 minutes.";
+      $("#engWhy").textContent = up.error || "";
+    } else {
+      dot.className = "dot"; main.textContent = "Ready";
+      sub.textContent = up.error || "";
+    }
+    return;
+  }
   $("#quitBtn").classList.toggle("hidden", !state.can_quit);
   if (e.status === "ready") {
     dot.className = "dot"; main.textContent = "Ready";

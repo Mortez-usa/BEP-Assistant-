@@ -28,18 +28,21 @@ import httpx
 
 log = logging.getLogger(__name__)
 
-MODEL_FILE = "Qwen3.5-4B-Q4_K_M.gguf"
-MODEL_SIZE = 2740937888
-MODEL_SHA256 = "00fe7986ff5f6b463e62455821146049db6f9313603938a70800d1fb69ef11a4"
+MODEL_FILE = "Qwen3.6-35B-A3B-UD-Q4_K_M.gguf"
+MODEL_SIZE = 22134528992
+MODEL_SHA256 = "ac0e2c1189e055faa36eff361580e79c5bd6f8e76bffb4ce547f167d53e31a61"
 URLS = [
-    "https://huggingface.co/unsloth/Qwen3.5-4B-GGUF/resolve/main/" + MODEL_FILE,
-    "https://hf-mirror.com/unsloth/Qwen3.5-4B-GGUF/resolve/main/" + MODEL_FILE,
-    "https://www.modelscope.cn/models/unsloth/Qwen3.5-4B-GGUF/resolve/master/" + MODEL_FILE,
+    "https://huggingface.co/unsloth/Qwen3.6-35B-A3B-GGUF/resolve/main/" + MODEL_FILE,
+    "https://hf-mirror.com/unsloth/Qwen3.6-35B-A3B-GGUF/resolve/main/" + MODEL_FILE,
+    "https://www.modelscope.cn/models/unsloth/Qwen3.6-35B-A3B-GGUF/resolve/master/" + MODEL_FILE,
 ]
-# The model used up to version 1.0.8. If it is on the PC, the app keeps using it while the new
-# model downloads in the background, then switches over and deletes it.
-LEGACY_MODEL_FILE = "Qwen3-4B-Instruct-2507-Q4_K_M.gguf"
-LEGACY_MODEL_SIZE = 2497281120
+# Models used by earlier versions (newest first). If one is on the PC, the app keeps using it while
+# the new model downloads in the background, then switches over and deletes it.
+LEGACY_MODELS = [
+    ("Qwen3.5-4B-Q4_K_M.gguf", 2740937888),               # 1.1.x
+    ("Qwen3-4B-Instruct-2507-Q4_K_M.gguf", 2497281120),   # up to 1.0.8
+]
+DISK_MARGIN = 2 << 30   # keep at least 2 GB free on the drive after the download
 BROWSER_URL = URLS[0]
 
 Progress = Callable[[int, str], None]   # (bytes on disk, phase text)
@@ -196,6 +199,7 @@ async def obtain_model(target: Path, progress: Progress) -> Path:
                 await asyncio.to_thread(_move, cand, target)
                 return target
 
+    check_free_space(target, part)
     methods = [("direct", _httpx_download)]
     if sys.platform == "win32":
         methods.append(("windows", _powershell_download))
@@ -226,6 +230,20 @@ async def obtain_model(target: Path, progress: Progress) -> Path:
                         break
                     await asyncio.sleep(2)
     raise DownloadError("; ".join(dict.fromkeys(errors)) or "download failed")
+
+
+def check_free_space(target: Path, part: Path) -> None:
+    """The model is large: say clearly when the drive is too full instead of failing half-way."""
+    have = part.stat().st_size if part.exists() else 0
+    try:
+        free = shutil.disk_usage(target.parent).free
+    except OSError:
+        return
+    need = MODEL_SIZE - have + DISK_MARGIN
+    if free < need:
+        drive = target.anchor or str(target.parent)
+        raise DownloadError(f"not enough free disk space on {drive} - the offline AI needs about "
+                            f"{need / 1e9:.1f} GB free (now {free / 1e9:.1f} GB)")
 
 
 def _move(src: Path, dst: Path) -> None:

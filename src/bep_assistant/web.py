@@ -17,7 +17,7 @@ from urllib.parse import unquote
 
 from starlette.applications import Starlette
 from starlette.requests import Request
-from starlette.responses import FileResponse, JSONResponse, Response, StreamingResponse
+from starlette.responses import FileResponse, HTMLResponse, JSONResponse, Response, StreamingResponse
 from starlette.routing import Route
 
 from . import __version__, chat
@@ -25,7 +25,7 @@ from .engine import Engine
 from .extract import SUPPORTED, ExtractError
 from .library import Library
 from .updater import Updater
-from .paths import exports_dir, package_dir
+from .paths import data_dir, exports_dir, package_dir
 
 log = logging.getLogger(__name__)
 UI_DIR = package_dir() / "ui"
@@ -42,6 +42,46 @@ class AppState:
         self.updater = Updater()
 
 
+PALETTES = ("crimson", "ocean", "forest", "amethyst")
+
+
+def _settings_file():
+    return data_dir() / "settings.json"
+
+
+CHAT_WIDTH = (300, 900)   # the chat panel can be dragged between these widths (pixels)
+
+
+def _load_settings() -> dict:
+    try:
+        data = json.loads(_settings_file().read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def load_palette() -> str:
+    name = _load_settings().get("palette")
+    return name if name in PALETTES else PALETTES[0]
+
+
+def load_chat_width() -> int | None:
+    w = _load_settings().get("chat_width")
+    return int(w) if isinstance(w, (int, float)) and CHAT_WIDTH[0] <= w <= CHAT_WIDTH[1] else None
+
+
+def save_palette(name: str) -> None:
+    _save_setting("palette", name)
+
+
+def _save_setting(key: str, value) -> None:
+    data = _load_settings()
+    data[key] = value
+    tmp = _settings_file().with_suffix(".tmp")
+    tmp.write_text(json.dumps(data), encoding="utf-8")
+    tmp.replace(_settings_file())
+
+
 def _j(data, status=200):
     return JSONResponse(data, status_code=status)
 
@@ -52,7 +92,12 @@ def build_app(state: AppState):
     async def index(request: Request):
         if request.query_params.get("t") != state.token:
             return Response("Open BEP Assistant from its shortcut.", status_code=403)
-        return FileResponse(UI_DIR / "index.html", headers={"Cache-Control": "no-store"})
+        # the chosen colour theme is applied before the page is drawn (no flash of the default colours)
+        page = (UI_DIR / "index.html").read_text(encoding="utf-8")
+        width = load_chat_width()
+        style = f' style="--chat-w:{width}px"' if width else ""
+        page = page.replace('<html lang="en">', f'<html lang="en" data-palette="{load_palette()}"{style}>', 1)
+        return HTMLResponse(page, headers={"Cache-Control": "no-store"})
 
     async def static(request: Request):
         path = (UI_DIR / request.path_params["name"]).resolve()
@@ -63,7 +108,31 @@ def build_app(state: AppState):
     async def get_state(request: Request):
         return _j({"version": __version__, "engine": engine.state(), "docs": lib.listing(),
                    "supported": sorted(SUPPORTED), "can_quit": state.on_quit is not None,
-                   "update": state.updater.state()})
+                   "update": state.updater.state(), "palette": load_palette(), "palettes": list(PALETTES)})
+
+    async def set_palette(request: Request):
+        try:
+            name = (await request.json()).get("palette")
+        except ValueError:
+            name = None
+        if name not in PALETTES:
+            return _j({"error": "unknown theme"}, 400)
+        await asyncio.to_thread(save_palette, name)
+        return _j({"palette": name})
+
+    async def set_chat_width(request: Request):
+        try:
+            width = (await request.json()).get("width", "missing")
+        except ValueError:
+            width = "missing"
+        if width is None:                                   # double-click on the edge: back to the default
+            await asyncio.to_thread(_save_setting, "chat_width", None)
+            return _j({"width": None})
+        if not isinstance(width, (int, float)) or isinstance(width, bool):
+            return _j({"error": "width needed"}, 400)
+        width = int(min(max(width, CHAT_WIDTH[0]), CHAT_WIDTH[1]))
+        await asyncio.to_thread(_save_setting, "chat_width", width)
+        return _j({"width": width})
 
     async def upload(request: Request):
         name = unquote(request.headers.get("x-file-name", "")).strip()
@@ -267,6 +336,8 @@ def build_app(state: AppState):
         Route("/api/update/seen", update_seen, methods=["POST"]),
         Route("/api/update/page", update_page, methods=["POST"]),
         Route("/api/quit", quit_app, methods=["POST"]),
+        Route("/api/settings/palette", set_palette, methods=["POST"]),
+        Route("/api/settings/chat-width", set_chat_width, methods=["POST"]),
     ]
     return Guard(Starlette(routes=routes, lifespan=lifespan), state)
 

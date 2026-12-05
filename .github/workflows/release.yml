@@ -8,7 +8,8 @@
 #   3. Merge to main. This workflow builds BEP-Assistant-Setup-<version>.exe on Windows, runs the
 #      tests, and publishes release v<version> with the installer attached. The app's automatic
 #      updater picks it up from there.
-# A version that already has a release is skipped, so merging other changes does nothing.
+# A version that already has a release is skipped, so merging other changes does nothing; a change
+# to the build scripts publishes the current version if its release is still missing.
 # It can also be started by hand from the Actions tab ("Run workflow").
 name: Release installer
 
@@ -18,6 +19,7 @@ on:
     paths:
       - pyproject.toml
       - release-notes/**
+      - packaging/**              # a fix to the build retries a version that has no release yet
       - .github/workflows/release.yml
   workflow_dispatch:
 

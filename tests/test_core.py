@@ -69,15 +69,17 @@ def test_retrieval_finds_relevant_page(samples):
 
 def test_rtf_html_md(tmp_path):
     rtf = tmp_path / "a.rtf"
-    rtf.write_text(r"{\rtf1\ansi{\fonttbl{\f0 Arial;}}\f0 Models \b shall\b0  not be emailed.\par Caf\'e9 舑? ok.\par}")
+    rtf.write_text(r"{\rtf1\ansi{\fonttbl{\f0 Arial;}}\f0 Models \b shall\b0  not be emailed.\par Caf\'e9 \u8211? ok.\par}",
+                   encoding="utf-8")
     assert "Models shall not be emailed." in rtf_to_text(rtf.read_text())
     assert find_rules(extract(rtf))[0].kind == "dont"
     h = tmp_path / "a.html"
-    h.write_text("<html><style>x{}</style><body><h2>4 CDE</h2><p>Files must be uploaded on Fridays.</p><script>bad()</script></body></html>")
+    h.write_text("<html><style>x{}</style><body><h2>4 CDE</h2><p>Files must be uploaded on Fridays.</p><script>bad()</script></body></html>",
+                 encoding="utf-8")
     rules = find_rules(extract(h))
     assert rules[0].text == "Files must be uploaded on Fridays." and rules[0].ref == "§4"
     m = tmp_path / "a.md"
-    m.write_text("# 2 Naming\n\n**Do not** use spaces in names.\n")
+    m.write_text("# 2 Naming\n\n**Do not** use spaces in names.\n", encoding="utf-8")
     assert find_rules(extract(m))[0].kind == "dont"
 
 

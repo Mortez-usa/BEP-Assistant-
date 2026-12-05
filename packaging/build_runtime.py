@@ -20,6 +20,7 @@ import sys
 import zipfile
 from pathlib import Path
 
+SOURCE_ONLY = ["proxy_tools==0.1.0"]   # needed by pywebview; no wheel on PyPI
 KEEP_ON_DISK = {"bep_assistant", "webview", "pythonnet", "clr_loader", "cffi", "pypdfium2", "pypdfium2_raw"}
 
 
@@ -50,7 +51,12 @@ def main() -> None:
     if a.wheels:
         cmd += ["--no-index", "--find-links", a.wheels, "bep-assistant", "colorama"]
     else:
-        cmd += [a.app, "colorama"]
+        # a few pure-Python dependencies are published only as source: build their wheels first
+        extra = out.parent / "extra-wheels"
+        extra.mkdir(exist_ok=True)
+        subprocess.check_call([sys.executable, "-m", "pip", "wheel", "--disable-pip-version-check", "--no-deps",
+                               "-w", str(extra), *SOURCE_ONLY])
+        cmd += ["--find-links", str(extra), a.app, "colorama"]
     print("+", " ".join(cmd), flush=True)
     subprocess.check_call(cmd)
 

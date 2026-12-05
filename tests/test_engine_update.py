@@ -9,7 +9,10 @@ from bep_assistant import downloader as dl
 from bep_assistant import llm
 
 NEW = bytes(range(256)) * 4096          # 1 MiB stand-in for the new model
-OLD = b"old-model" * 1000               # stand-in for the previous model
+OLD = b"old-model" * 1000               # stand-in for the previous model (1.1.x)
+OLDER = b"older-model" * 900            # stand-in for the model before that (1.0.x)
+LEGACY = dl.LEGACY_MODELS[0][0]
+OLDEST = dl.LEGACY_MODELS[1][0]
 
 
 @pytest.fixture
@@ -20,12 +23,12 @@ def env(monkeypatch, tmp_path):
     from bep_assistant.paths import sub
     for mod in (dl, eng):
         monkeypatch.setattr(mod, "MODEL_SIZE", len(NEW))
-        monkeypatch.setattr(mod, "LEGACY_MODEL_SIZE", len(OLD))
+        monkeypatch.setattr(mod, "LEGACY_MODELS", [(LEGACY, len(OLD)), (OLDEST, len(OLDER))])
     monkeypatch.setattr(dl, "MODEL_SHA256", hashlib.sha256(NEW).hexdigest())
     monkeypatch.setattr(eng, "browser_download_locations", lambda: [tmp_path / "Downloads" / dl.MODEL_FILE])
     monkeypatch.setattr(eng, "AUTO_CHECK_S", 0.1)
     monkeypatch.setattr(eng, "AUTO_RETRY_S", 0.3)
-    legacy = sub("model") / dl.LEGACY_MODEL_FILE
+    legacy = sub("model") / LEGACY
     legacy.write_bytes(OLD)
     started = []
 
@@ -59,7 +62,7 @@ def test_keeps_working_on_old_model_then_switches_and_cleans_up(env, monkeypatch
         e.start()
         await asyncio.wait_for(e.ready.wait(), 5)
         # usable at once, on the previous model, with the update reported
-        assert started == [dl.LEGACY_MODEL_FILE] and e.status == "ready"
+        assert started == [LEGACY] and e.status == "ready"
         await asyncio.sleep(0.1)
         st = e.state()["update"]
         assert st["status"] == "download" and st["progress"] == 50
@@ -67,7 +70,7 @@ def test_keeps_working_on_old_model_then_switches_and_cleans_up(env, monkeypatch
         llm.ACTIVE += 1
         release.set()
         await asyncio.sleep(0.6)
-        assert e.state()["update"]["status"] == "installing" and started == [dl.LEGACY_MODEL_FILE]
+        assert e.state()["update"]["status"] == "installing" and started == [LEGACY]
         assert not e.ready.is_set()        # new requests wait meanwhile
         llm.ACTIVE -= 1
         for _ in range(100):
@@ -76,7 +79,7 @@ def test_keeps_working_on_old_model_then_switches_and_cleans_up(env, monkeypatch
                 break
         return e
     e = run(go())
-    assert started == [dl.LEGACY_MODEL_FILE, dl.MODEL_FILE]
+    assert started == [LEGACY, dl.MODEL_FILE]
     assert e.update is None and e.status == "ready" and e.ready.is_set()
     assert not legacy.exists()             # disk space freed
 
@@ -111,7 +114,7 @@ def test_blocked_update_keeps_old_model_and_retry_works(env, monkeypatch):
                 break
         return e
     e = run(go())
-    assert len(calls) == 2 and started == [dl.LEGACY_MODEL_FILE, dl.MODEL_FILE] and not legacy.exists()
+    assert len(calls) == 2 and started == [LEGACY, dl.MODEL_FILE] and not legacy.exists()
 
 
 def test_new_model_that_fails_to_start_falls_back(env, monkeypatch):
@@ -140,7 +143,7 @@ def test_new_model_that_fails_to_start_falls_back(env, monkeypatch):
         return e
     e = run(go())
     assert e.update["status"] == "failed" and e.status == "ready" and e.ready.is_set()
-    assert started == [dl.LEGACY_MODEL_FILE, dl.MODEL_FILE, dl.LEGACY_MODEL_FILE] and legacy.exists()
+    assert started == [LEGACY, dl.MODEL_FILE, LEGACY] and legacy.exists()
 
 
 def test_fresh_install_downloads_new_model_directly(env, monkeypatch):
@@ -159,6 +162,45 @@ def test_fresh_install_downloads_new_model_directly(env, monkeypatch):
         return e
     e = run(go())
     assert started == [dl.MODEL_FILE] and e.update is None
+
+
+def test_upgrade_from_the_oldest_model_too_and_both_are_cleaned_up(env, monkeypatch):
+    eng, legacy, started, _ = env
+    from bep_assistant.paths import sub
+    legacy.unlink()
+    oldest = sub("model") / OLDEST
+    oldest.write_bytes(OLDER)
+
+    async def instant(target, progress):
+        target.write_bytes(NEW)
+        return target
+    monkeypatch.setattr(eng, "obtain_model", instant)
+
+    async def go():
+        e = eng.Engine()
+        e.start()
+        for _ in range(100):
+            await asyncio.sleep(0.05)
+            if len(started) == 2 and e.update is None:
+                break
+        return e
+    e = run(go())
+    assert started == [OLDEST, dl.MODEL_FILE] and not oldest.exists() and e.update is None
+
+
+def test_clear_message_when_the_drive_is_too_full(monkeypatch, tmp_path):
+    import collections
+    usage = collections.namedtuple("usage", "total used free")
+    monkeypatch.setattr(dl.shutil, "disk_usage", lambda p: usage(100e9, 95e9, 5e9))
+    monkeypatch.setattr(dl, "browser_download_locations", lambda: [])
+    with pytest.raises(dl.DownloadError, match="not enough free disk space"):
+        run(dl.obtain_model(tmp_path / "m" / dl.MODEL_FILE, lambda *a: None))
+
+
+def test_thread_counts_are_sane():
+    from bep_assistant.engine import cpu_threads
+    t, tb = cpu_threads()
+    assert 1 <= t <= tb
 
 
 def test_requests_never_ask_the_model_to_think(monkeypatch):

@@ -1,0 +1,83 @@
+# Builds the Windows installer and publishes it as a GitHub release, automatically.
+#
+# How to release a new version:
+#   1. Change the version in pyproject.toml, src/bep_assistant/__init__.py and packaging/installer.iss
+#      (for example 1.2.0 -> 1.3.0).
+#   2. Optional: add release-notes/<version>.md with what's new (otherwise GitHub writes the notes
+#      from the merged changes).
+#   3. Merge to main. This workflow builds BEP-Assistant-Setup-<version>.exe on Windows, runs the
+#      tests, and publishes release v<version> with the installer attached. The app's automatic
+#      updater picks it up from there.
+# A version that already has a release is skipped, so merging other changes does nothing.
+# It can also be started by hand from the Actions tab ("Run workflow").
+name: Release installer
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - pyproject.toml
+      - release-notes/**
+      - .github/workflows/release.yml
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Read the version
+        id: version
+        shell: pwsh
+        run: |
+          $v = (Select-String -Path pyproject.toml -Pattern '^version\s*=\s*"([^"]+)"').Matches[0].Groups[1].Value
+          $init = (Select-String -Path src/bep_assistant/__init__.py -Pattern '__version__\s*=\s*"([^"]+)"').Matches[0].Groups[1].Value
+          $iss = (Select-String -Path packaging/installer.iss -Pattern '#define AppVersion "([^"]+)"').Matches[0].Groups[1].Value
+          if ($v -ne $init -or $v -ne $iss) {
+            throw "Version numbers do not match: pyproject.toml=$v, __init__.py=$init, installer.iss=$iss"
+          }
+          gh release view "v$v" --json tagName 2>$null | Out-Null
+          $exists = ($LASTEXITCODE -eq 0)
+          $global:LASTEXITCODE = 0
+          "version=$v" >> $env:GITHUB_OUTPUT
+          "exists=$($exists.ToString().ToLower())" >> $env:GITHUB_OUTPUT
+          if ($exists) { Write-Host "Release v$v already exists - nothing to do." }
+          else { Write-Host "Releasing v$v" }
+
+      - name: Make sure Inno Setup is installed
+        if: steps.version.outputs.exists == 'false'
+        shell: pwsh
+        run: |
+          $paths = @("${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe", "$env:ProgramFiles\Inno Setup 6\ISCC.exe")
+          if (-not ($paths | Where-Object { Test-Path $_ })) { choco install innosetup -y --no-progress }
+
+      - name: Build the installer (tests included)
+        if: steps.version.outputs.exists == 'false'
+        shell: pwsh
+        run: ./packaging/build_windows.ps1 -Version "${{ steps.version.outputs.version }}"
+
+      - name: Publish the release
+        if: steps.version.outputs.exists == 'false'
+        shell: pwsh
+        run: |
+          $v = "${{ steps.version.outputs.version }}"
+          $exe = "build/installer/BEP-Assistant-Setup-$v.exe"
+          if (-not (Test-Path $exe)) { throw "Installer not found: $exe" }
+          $notes = "release-notes/$v.md"
+          if (Test-Path $notes) {
+            gh release create "v$v" $exe --target "${{ github.sha }}" --title "BEP Assistant $v" --notes-file $notes --latest
+          } else {
+            gh release create "v$v" $exe --target "${{ github.sha }}" --title "BEP Assistant $v" --generate-notes --latest
+          }
+          if ($LASTEXITCODE) { throw "Could not create the release" }

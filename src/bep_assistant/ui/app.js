@@ -98,6 +98,27 @@ function openSettings() {
   if (["available", "ready", "downloading"].includes(state.update?.status)) $("#updCard").scrollIntoView({ block: "nearest" });
 }
 $("#openSettings").addEventListener("click", openSettings);
+
+// ---------------------------------------------------------------- colour theme
+const THEMES = { crimson: "Crimson", ocean: "Ocean", forest: "Forest", amethyst: "Amethyst" };
+function renderThemes() {
+  const cur = document.documentElement.dataset.palette || "crimson";
+  $("#themes").innerHTML = Object.entries(THEMES).map(([key, name]) => `
+    <button class="theme-opt${key === cur ? " on" : ""}" data-palette="${key}" role="radio" aria-checked="${key === cur}">
+      <span class="theme-prev" data-palette="${key}"><i></i><i></i><i></i></span>
+      <span class="theme-name">${name}</span>
+    </button>`).join("");
+}
+$("#themes").addEventListener("click", async (ev) => {
+  const btn = ev.target.closest(".theme-opt");
+  if (!btn) return;
+  const prev = document.documentElement.dataset.palette;
+  document.documentElement.dataset.palette = btn.dataset.palette;   // instant preview
+  renderThemes();
+  try { await api("/api/settings/palette", { json: { palette: btn.dataset.palette } }); }
+  catch (e) { document.documentElement.dataset.palette = prev; renderThemes(); toast("Could not save the theme: " + e.message, true); }
+});
+renderThemes();
 $("#settingsClose").addEventListener("click", () => $("#settingsDlg").close());
 
 // ---------------------------------------------------------------- app updates (GitHub releases)
@@ -169,6 +190,8 @@ function renderEngine() {
   const e = state.engine;
   const dot = $("#engDot"), main = $("#engMain"), sub = $("#engSub"), bar = $("#engBar");
   // compact status next to the gear icon
+  const gb = (n) => (n / 1e9).toFixed(1);
+  const diskFull = (msg) => /disk space/i.test(msg || "");
   const up = e.update;      // background upgrade of the offline AI (previous version stays in use meanwhile)
   let mini = { ready: ["", "Offline AI · Ready"], download: ["busy", e.phase === "verifying" ? "Offline AI · checking…" : `Offline AI · setting up ${e.progress}%`],
     error: ["err", "Offline AI needs setup"] }[e.status] || ["busy", "Offline AI · starting…"];
@@ -190,8 +213,14 @@ function renderEngine() {
     } else if (up.status === "download") {
       dot.className = "dot"; main.textContent = "Ready · improving the offline AI";
       sub.textContent = up.phase === "verifying" ? "Checking the update…"
-        : `One-time update download · ${up.progress}%. Keep working: the app switches over by itself when it is done.`;
+        : `One-time update download · ${gb(e.total * up.progress / 100)} of ${gb(e.total)} GB (${up.progress}%). Keep working: the app switches over by itself when it is done.`;
       bar.classList.remove("hidden"); $("div", bar).style.width = up.progress + "%";
+    } else if (up.status === "error" && diskFull(up.error)) {
+      dot.className = "dot"; main.textContent = "Ready · update paused";
+      sub.textContent = "There is not enough free space on the drive for the improved offline AI. " +
+        "The current one keeps working. Free up some space; the app tries again every 2 minutes.";
+      $("#engWhy").textContent = up.error || "";
+      $("#engBrowser").classList.add("hidden");
     } else if (up.status === "error") {
       dot.className = "dot"; main.textContent = "Ready · update paused";
       sub.innerHTML = "Your network blocked the download of the improved offline AI. The current one keeps working. " +
@@ -215,13 +244,16 @@ function renderEngine() {
       sub.textContent = "Making sure the file is complete and genuine.";
     } else {
       main.textContent = `Setting up · ${e.progress}%`;
-      sub.textContent = "One-time download. Rules already work; AI answers start when this finishes.";
+      sub.textContent = `One-time download · ${gb(e.downloaded)} of ${gb(e.total)} GB. Rules already work; AI answers start when this finishes.`;
     }
     bar.classList.remove("hidden"); $("div", bar).style.width = e.progress + "%";
   } else if (e.status === "error") {
     dot.className = "dot err"; main.textContent = "Needs one more step";
-    const download = /download/i.test(e.error || "");
-    sub.innerHTML = download
+    const download = /download/i.test(e.error || "") && !diskFull(e.error);
+    sub.innerHTML = diskFull(e.error)
+      ? "There is not enough free space on the drive for the offline AI. Free up some space, then press <b>Retry</b>. " +
+        esc(e.error.replace(/^.*Details: /, "(") + ")")
+      : download
       ? "Your network blocked the automatic download. Press <b>Download in browser</b> (your browser can get through). " +
         "When the browser finishes, the app picks the file up from your Downloads folder by itself. " +
         "It also retries the automatic download every 2 minutes."
@@ -665,5 +697,46 @@ function setChat(open) {
   if (open) setTimeout(() => { const m = $("#msgs"); m.scrollTop = m.scrollHeight; $("#input").focus(); }, 50);
 }
 $("#chatClose").addEventListener("click", () => setChat(false));
+
+// ---------------------------------------------------------------- resizable chat panel
+(function chatResizer() {
+  const handle = $("#chatResize"), root = document.documentElement;
+  const MIN = 300, MAX = 900, MAIN_MIN = 420;
+  const sidebarW = () => $(".sidebar").getBoundingClientRect().width;
+  const clamp = (w) => Math.round(Math.max(MIN, Math.min(w, MAX, window.innerWidth - sidebarW() - MAIN_MIN)));
+  const save = (w) => api("/api/settings/chat-width", { json: { width: w } }).catch(() => {});
+  let startX = 0, startW = 0;
+  handle.addEventListener("pointerdown", (e) => {
+    if (e.button !== 0) return;
+    startX = e.clientX; startW = $("#chat").getBoundingClientRect().width;
+    handle.setPointerCapture(e.pointerId);
+    handle.classList.add("dragging"); document.body.classList.add("resizing");
+    e.preventDefault();
+  });
+  handle.addEventListener("pointermove", (e) => {
+    if (!handle.hasPointerCapture(e.pointerId)) return;
+    root.style.setProperty("--chat-w", clamp(startW + (startX - e.clientX)) + "px");
+  });
+  const end = (e) => {
+    if (!handle.classList.contains("dragging")) return;
+    handle.classList.remove("dragging"); document.body.classList.remove("resizing");
+    save(Math.round($("#chat").getBoundingClientRect().width));
+  };
+  handle.addEventListener("pointerup", end);
+  handle.addEventListener("lostpointercapture", end);
+  handle.addEventListener("dblclick", () => { root.style.removeProperty("--chat-w"); save(null); });
+  // keyboard: focus the edge and use the arrow keys
+  handle.tabIndex = 0;
+  handle.addEventListener("keydown", (e) => {
+    if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+    const w = clamp($("#chat").getBoundingClientRect().width + (e.key === "ArrowLeft" ? 20 : -20));
+    root.style.setProperty("--chat-w", w + "px"); save(w); e.preventDefault();
+  });
+  // a window made smaller later never squeezes the document below its minimum
+  window.addEventListener("resize", () => {
+    const cur = parseInt(getComputedStyle(root).getPropertyValue("--chat-w"));
+    if (cur && cur !== clamp(cur)) root.style.setProperty("--chat-w", clamp(cur) + "px");
+  });
+})();
 refresh().then(() => { if (!narrow()) $("#input").focus(); });
 setInterval(refresh, 1500);

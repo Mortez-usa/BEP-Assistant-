@@ -6,7 +6,7 @@
   Output: ..\build\installer\BEP-Assistant-Setup-<version>.exe
 #>
 param(
-    [string]$Version = "1.1.0",
+    [string]$Version = "",          # default: the version in pyproject.toml
     [string]$PythonVersion = "3.12.10",
     [string]$LlamaTag = "latest",
     [ValidateSet("vulkan", "cpu")] [string]$LlamaFlavor = "vulkan"
@@ -17,6 +17,10 @@ $here = $PSScriptRoot
 $root = Resolve-Path "$here\.."
 $build = Join-Path $root "build"
 New-Item -ItemType Directory -Force -Path $build | Out-Null
+if (-not $Version) {
+    $Version = (Select-String -Path "$root\pyproject.toml" -Pattern '^version\s*=\s*"([^"]+)"').Matches[0].Groups[1].Value
+}
+Write-Host "==> BEP Assistant $Version"
 
 Write-Host "==> Build Python (NuGet) and the signed embeddable runtime (python.org)"
 $builder = Join-Path $build "builder-python"

@@ -33,6 +33,7 @@
   <main class="main" id="main"></main>
 
   <aside class="chat" id="chat">
+    <div class="chat-resize" id="chatResize" role="separator" aria-orientation="vertical" aria-label="Resize chat" title="Drag to resize · double-click to reset"></div>
     <div class="chat-head">
       <div><b>Ask about this BEP</b><small id="chatSrc">Add a document to start</small></div>
       <button class="icon-btn" id="clearChat" title="Clear this chat">Clear</button>
@@ -64,6 +65,11 @@
         <button class="btn small" id="engRetry">Retry</button>
         <details class="eng-why"><summary>Why did this fail?</summary><div id="engWhy"></div></details>
       </div>
+    </section>
+    <section class="set-section" id="themeCard">
+      <h4>Theme</h4>
+      <div class="themes" id="themes" role="radiogroup" aria-label="Colour theme"></div>
+      <p class="status-sub">Follows your Windows light or dark mode.</p>
     </section>
     <section class="set-section">
       <h4>Your data</h4>

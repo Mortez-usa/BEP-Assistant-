@@ -235,3 +235,33 @@ def test_fix_reruns_one_card_with_a_bigger_answer_limit(env, samples):
         c.post(f"/api/docs/{doc['id']}/steps/roles/fix", json={"level": "max"}, headers=H)
         wait_ready(c, doc["id"])
         assert fake_llm.REQUESTS[-1]["max_tokens"] == 5600
+
+
+def test_colour_theme_is_saved_and_applied_before_the_page_draws(env):
+    st, c = client()
+    with c:
+        assert c.get("/api/state", headers=H).json()["palette"] == "crimson"     # default
+        assert 'data-palette="crimson"' in c.get("/?t=T").text
+        assert c.post("/api/settings/palette", json={"palette": "ocean"}, headers=H).json() == {"palette": "ocean"}
+        assert c.post("/api/settings/palette", json={"palette": "neon"}, headers=H).status_code == 400
+        assert c.post("/api/settings/palette", json={"palette": "forest"}).status_code in (401, 403)   # token needed
+    st2, c2 = client()                                                           # next app start
+    with c2:
+        assert c2.get("/api/state", headers=H).json()["palette"] == "ocean"
+        assert 'data-palette="ocean"' in c2.get("/?t=T").text
+
+
+def test_chat_width_is_remembered_and_kept_within_limits(env):
+    st, c = client()
+    with c:
+        assert "--chat-w" not in c.get("/?t=T").text                                  # default width
+        assert c.post("/api/settings/chat-width", json={"width": 520}, headers=H).json() == {"width": 520}
+        assert c.post("/api/settings/chat-width", json={"width": "wide"}, headers=H).status_code == 400
+    st2, c2 = client()
+    with c2:
+        assert 'style="--chat-w:520px"' in c2.get("/?t=T").text                       # next start
+        assert c2.post("/api/settings/chat-width", json={"width": 5000}, headers=H).json() == {"width": 900}
+        assert c2.post("/api/settings/chat-width", json={"width": None}, headers=H).json() == {"width": None}
+        assert "--chat-w" not in c2.get("/?t=T").text                                 # reset
+        c2.post("/api/settings/palette", json={"palette": "forest"}, headers=H)
+        assert 'data-palette="forest"' in c2.get("/?t=T").text                         # settings kept apart

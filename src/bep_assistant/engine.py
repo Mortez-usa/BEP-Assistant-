@@ -22,7 +22,7 @@ from .paths import find_llama_server, install_root, sub
 log = logging.getLogger(__name__)
 
 from . import llm
-from .downloader import (BROWSER_URL, LEGACY_MODEL_FILE, LEGACY_MODEL_SIZE, MODEL_FILE,  # noqa: F401
+from .downloader import (BROWSER_URL, LEGACY_MODELS, MODEL_FILE,  # noqa: F401
                          MODEL_SIZE, DownloadError, browser_download_locations, obtain_model, verified)
 
 AUTO_CHECK_S = 5      # look for a finished browser download this often
@@ -53,34 +53,87 @@ def installed_model() -> Path | None:
     return None
 
 
+def _legacy_paths() -> list[tuple[Path, int]]:
+    out = []
+    for name, size in LEGACY_MODELS:
+        out += [(install_root() / "model" / name, size), (sub("model") / name, size)]
+    return out
+
+
 def legacy_model() -> Path | None:
-    """The previous version's model, if it is still on this PC (used until the new one is ready)."""
-    paths = []
+    """A previous version's model, if it is still on this PC (used until the new one is ready)."""
+    sizes = {name: size for name, size in LEGACY_MODELS}
     try:
-        paths.append(Path(_chosen_path_file().read_text(encoding="utf-8").strip()))
+        chosen = Path(_chosen_path_file().read_text(encoding="utf-8").strip())
+        if chosen.name in sizes and chosen.is_file() and chosen.stat().st_size == sizes[chosen.name]:
+            return chosen
     except OSError:
         pass
-    paths += [install_root() / "model" / LEGACY_MODEL_FILE, sub("model") / LEGACY_MODEL_FILE]
-    for p in paths:
-        if p.is_file() and p.stat().st_size == LEGACY_MODEL_SIZE:
+    for p, size in _legacy_paths():
+        if p.is_file() and p.stat().st_size == size:
             return p
     return None
 
 
 def remove_legacy_model() -> None:
-    """Free the disk space of the previous model (only copies the app itself stored)."""
-    for p in (install_root() / "model" / LEGACY_MODEL_FILE, sub("model") / LEGACY_MODEL_FILE,
-              sub("model") / (Path(LEGACY_MODEL_FILE).stem + ".part")):
-        try:
-            p.unlink(missing_ok=True)
-        except OSError:
-            log.warning("could not remove %s", p)
+    """Free the disk space of previous models (only copies the app itself stored)."""
+    for p, _ in _legacy_paths():
+        for f in (p, p.with_suffix(".part")):
+            try:
+                f.unlink(missing_ok=True)
+            except OSError:
+                log.warning("could not remove %s", f)
     try:
         chosen = Path(_chosen_path_file().read_text(encoding="utf-8").strip())
-        if chosen.name == LEGACY_MODEL_FILE:
+        if chosen.name in {name for name, _ in LEGACY_MODELS}:
             _chosen_path_file().unlink(missing_ok=True)   # the user's own copy is left alone
     except OSError:
         pass
+
+
+def cpu_threads() -> tuple[int, int]:
+    """(threads for writing answers, threads for reading prompts).
+
+    On processors with performance and efficiency cores (Intel 12th gen and later) answers are
+    written fastest on the performance cores alone; reading long prompts uses every core."""
+    total = os.cpu_count() or 4
+    batch = max(1, total - 1)
+    perf = _performance_cores() if sys.platform == "win32" else 0
+    return (perf if 0 < perf < total else batch), batch
+
+
+def _performance_cores() -> int:
+    """Number of logical processors on the fastest core type (0 if unknown or all cores are alike)."""
+    try:
+        import ctypes
+        from ctypes import wintypes
+        k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        size = wintypes.DWORD(0)
+        k32.GetLogicalProcessorInformationEx(0, None, ctypes.byref(size))      # RelationProcessorCore
+        buf = ctypes.create_string_buffer(size.value)
+        if not k32.GetLogicalProcessorInformationEx(0, buf, ctypes.byref(size)):
+            return 0
+        cores, off = [], 0
+        while off < size.value:
+            rel, length = ctypes.c_uint32.from_buffer(buf, off).value, ctypes.c_uint32.from_buffer(buf, off + 4).value
+            if rel == 0 and length:
+                eff = buf.raw[off + 9]                    # PROCESSOR_RELATIONSHIP.EfficiencyClass
+                group_count = int.from_bytes(buf.raw[off + 30:off + 32], "little")
+                logical = 0
+                for g in range(group_count):              # GROUP_AFFINITY entries (16 bytes each on x64)
+                    mask = int.from_bytes(buf.raw[off + 32 + 16 * g:off + 40 + 16 * g], "little")
+                    logical += bin(mask).count("1")
+                cores.append((eff, logical or 1))
+            if not length:
+                break
+            off += length
+        classes = {e for e, _ in cores}
+        if len(classes) < 2:
+            return 0
+        top = max(classes)
+        return sum(n for e, n in cores if e == top)
+    except Exception:
+        return 0
 
 
 def _free_port() -> int:
@@ -298,9 +351,10 @@ class Engine:
         last = ""
         for ngl in (999, 0):
             self.port = _free_port()
-            threads = max(1, (os.cpu_count() or 4) - 1)
+            threads, batch_threads = cpu_threads()
             cmd = [str(exe), "-m", str(model), "--host", "127.0.0.1", "--port", str(self.port),
-                   "-c", str(CONTEXT), "--parallel", str(PARALLEL), "-ngl", str(ngl), "-t", str(threads), "--jinja",
+                   "-c", str(CONTEXT), "--parallel", str(PARALLEL), "-ngl", str(ngl),
+                   "-t", str(threads), "-tb", str(batch_threads), "--jinja",
                    # answer directly, no hidden "thinking" pass (requests also ask for this)
                    "--reasoning", "off"]
             log_path = sub("logs") / "engine.log"

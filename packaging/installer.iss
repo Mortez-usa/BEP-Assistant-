@@ -4,10 +4,10 @@
 ; Layout: {app}\python\  signed embeddable Python + app (pure packages in one zip: fewer files = faster)
 ;         {app}\engine\  llama.cpp server (the offline AI engine)
 ;         {app}\model\   only if the model file was placed next to the setup .exe (offline installs)
-; The AI model (2.7 GB) is otherwise downloaded by the app in the background on first start.
+; The AI model (about 22 GB) is otherwise downloaded by the app in the background on first start.
 
 #ifndef AppVersion
-  #define AppVersion "1.1.0"
+  #define AppVersion "1.2.0"
 #endif
 #ifndef PythonDir
   #define PythonDir "..\build\runtime\python"
@@ -17,7 +17,7 @@
 #endif
 #define AppName "BEP Assistant"
 #define AppArgs "-I -m bep_assistant"
-#define ModelFile "Qwen3.5-4B-Q4_K_M.gguf"
+#define ModelFile "Qwen3.6-35B-A3B-UD-Q4_K_M.gguf"
 
 [Setup]
 AppId={{3C1F6A0B-8E7D-4B0A-9C55-6F1B2E7A9D42}
@@ -115,7 +115,7 @@ begin
   begin
     DataDir := ExpandConstant('{localappdata}\{#AppName}');
     if DirExists(DataDir) then
-      if SuppressibleMsgBox('Also delete your document library and the downloaded offline AI (about 2.7 GB)?' + #13#10 +
+      if SuppressibleMsgBox('Also delete your document library and the downloaded offline AI (about 22 GB)?' + #13#10 +
          'Choose No to keep them for a later reinstall.', mbConfirmation, MB_YESNO or MB_DEFBUTTON2, IDNO) = IDYES then
         DelTree(DataDir, True, True, True);
   end;

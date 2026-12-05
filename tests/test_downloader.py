@@ -138,6 +138,10 @@ def test_engine_picks_up_browser_download_automatically(fake_model, monkeypatch,
     monkeypatch.setattr(eng, "browser_download_locations", dl.browser_download_locations)
     monkeypatch.setattr(eng, "AUTO_CHECK_S", 0.2)
     monkeypatch.setattr(dl, "URLS", ["http://127.0.0.1:9/blocked"])
+
+    async def blocked_too(url, part, progress):   # Windows' own networking (only tried on Windows) is blocked too
+        raise dl.DownloadError("blocked")
+    monkeypatch.setattr(dl, "_powershell_download", blocked_too)
     started = []
 
     async def fake_start_server(self, model):

@@ -50,11 +50,24 @@ Write-Host "    pythonw.exe signature: $($sig.Status) ($($sig.SignerCertificate.
 Write-Host "==> AI engine (llama.cpp $LlamaTag, $LlamaFlavor)"
 $engine = Join-Path $build "engine"
 if (-not (Test-Path "$engine\llama-server.exe")) {
-    $api = if ($LlamaTag -eq "latest") { "https://api.github.com/repos/ggml-org/llama.cpp/releases/latest" }
-           else { "https://api.github.com/repos/ggml-org/llama.cpp/releases/tags/$LlamaTag" }
-    $rel = Invoke-RestMethod $api -Headers @{ "User-Agent" = "bep-assistant-build" }
-    $asset = $rel.assets | Where-Object { $_.name -match "bin-win-$LlamaFlavor-x64\.zip$" } | Select-Object -First 1
-    if (-not $asset) { throw "No bin-win-$LlamaFlavor-x64.zip in llama.cpp $($rel.tag_name)" }
+    # "latest" = the newest llama.cpp release that ships this Windows build (some releases, such
+    # as version-numbered ones, carry no Windows binaries)
+    $headers = @{ "User-Agent" = "app-build" }
+    if ($env:GH_TOKEN) { $headers["Authorization"] = "Bearer $env:GH_TOKEN" }   # avoids API rate limits on CI
+    $pattern = "bin-win-$LlamaFlavor-x64\.zip$"
+    $releases = if ($LlamaTag -eq "latest") {
+        Invoke-RestMethod "https://api.github.com/repos/ggml-org/llama.cpp/releases?per_page=30" -Headers $headers
+    } else {
+        @(Invoke-RestMethod "https://api.github.com/repos/ggml-org/llama.cpp/releases/tags/$LlamaTag" -Headers $headers)
+    }
+    $rel = $null; $asset = $null
+    foreach ($r in $releases) {
+        if ($r.draft -or $r.prerelease) { continue }
+        $a = $r.assets | Where-Object { $_.name -match $pattern } | Select-Object -First 1
+        if ($a) { $rel = $r; $asset = $a; break }
+    }
+    if (-not $asset) { throw "No llama.cpp release with a bin-win-$LlamaFlavor-x64.zip ($LlamaTag)" }
+    Write-Host "    llama.cpp $($rel.tag_name): $($asset.name)"
     $zip = Join-Path $build $asset.name
     Invoke-WebRequest $asset.browser_download_url -OutFile $zip
     $tmp = Join-Path $build "engine-extract"; Remove-Item -Recurse -Force $tmp -ErrorAction SilentlyContinue

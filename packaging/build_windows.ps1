@@ -50,8 +50,8 @@ Write-Host "    pythonw.exe signature: $($sig.Status) ($($sig.SignerCertificate.
 Write-Host "==> AI engine (llama.cpp $LlamaTag, $LlamaFlavor)"
 $engine = Join-Path $build "engine"
 if (-not (Test-Path "$engine\llama-server.exe")) {
-    # "latest" = the newest llama.cpp release that ships this Windows build (some releases, such
-    # as version-numbered ones, carry no Windows binaries)
+    # "latest" = the newest llama.cpp release that ships this Windows build. The regular bNNNN builds
+    # are published as pre-releases; version-numbered releases (such as v1.1.1) carry no binaries.
     $headers = @{ "User-Agent" = "app-build" }
     if ($env:GH_TOKEN) { $headers["Authorization"] = "Bearer $env:GH_TOKEN" }   # avoids API rate limits on CI
     $pattern = "bin-win-$LlamaFlavor-x64\.zip$"
@@ -62,7 +62,7 @@ if (-not (Test-Path "$engine\llama-server.exe")) {
     }
     $rel = $null; $asset = $null
     foreach ($r in $releases) {
-        if ($r.draft -or $r.prerelease) { continue }
+        if ($r.draft) { continue }   # llama.cpp marks its regular bNNNN builds as pre-releases
         $a = $r.assets | Where-Object { $_.name -match $pattern } | Select-Object -First 1
         if ($a) { $rel = $r; $asset = $a; break }
     }
